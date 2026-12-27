@@ -1292,7 +1292,11 @@ export class CommonLocation implements TS.Location {
 
   openFile = (file: TS.FileSystemEntry): void => {
     if (AppConfig.isNativeMobile) {
-      this.ioAPI.openFile(file.path, getMimeType(file.extension));
+      this.ioAPI.openFile(
+        file.path,
+        getMimeType(file.extension),
+        !this.isReadOnly,
+      );
     }
   };
 }

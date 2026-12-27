@@ -547,9 +547,9 @@ function listDirectoryPromise(param, mode = ['extractThumbPath']) {
 
   return new Promise(async (resolve, reject) => {
     console.time('listDirectoryPromise');
-    const metaContent = mode.includes('extractThumbPath')
-      ? await listMetaDirectoryPromise(path)
-      : [];
+    const loadMeta =
+      mode.includes('loadMeta') || mode.includes('extractThumbPath');
+    const metaContent = loadMeta ? await listMetaDirectoryPromise(path) : [];
 
     const enhancedEntries = [];
     const metaPromises = [];
@@ -584,7 +584,7 @@ function listDirectoryPromise(param, mode = ['extractThumbPath']) {
             eentry.url = Capacitor.convertFileSrc(file.uri);
           }
 
-          if (mode.includes('extractThumbPath')) {
+          if (loadMeta) {
             if (!eentry.isFile) {
               // Read tsm.json from subfolders
               if (
@@ -621,7 +621,8 @@ function listDirectoryPromise(param, mode = ['extractThumbPath']) {
         }
       }
 
-      await Promise.all(metaPromises).catch(() => {});
+      // A folder without tsm.json must not end the wait for its siblings' tags.
+      await Promise.allSettled(metaPromises);
       console.timeEnd('listDirectoryPromise');
       resolve(enhancedEntries);
     } catch (err) {
@@ -1278,12 +1279,28 @@ function openDirectory(dirPath) {
   console.warn('function openDirectory not supported on Capacitor mobile');
 }
 
-function openFile(filePath, fileMIMEType) {
+async function openFile(filePath, fileMIMEType, allowEdit = false) {
   console.log('Opening natively: ' + filePath);
 
   if (filePath.startsWith('http://') || filePath.startsWith('https://')) {
     openUrl(filePath);
     return;
+  }
+
+  if (
+    Capacitor.getPlatform() === 'android' &&
+    allowEdit &&
+    !filePath.startsWith('content://')
+  ) {
+    try {
+      const uri = filePath.startsWith('file://')
+        ? filePath
+        : (await Filesystem.getUri(resolveCapacitorPath(filePath))).uri;
+      await IntentHandler.editLocalFile({ uri, contentType: fileMIMEType });
+      return;
+    } catch (error) {
+      console.warn('Opening with the standard file viewer:', error);
+    }
   }
 
   if (FileOpener) {
