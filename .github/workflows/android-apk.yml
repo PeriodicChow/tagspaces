@@ -1,0 +1,67 @@
+name: Android APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            release/app/package-lock.json
+            capacitor/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install web and Android dependencies
+        run: |
+          npm ci --ignore-scripts --legacy-peer-deps
+          npm ci --prefix release/app --ignore-scripts --omit=optional
+          npm ci --prefix capacitor
+
+      - name: Bundle the mobile app and its viewers
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
+        run: |
+          npm run generate-extensions
+          npm run build:capacitor
+          mkdir -p capacitor/www/node_modules/@tagspaces
+          cp -R release/app/node_modules/@tagspaces/extensions capacitor/www/node_modules/@tagspaces/
+          cp scripts/extconfig-default.js capacitor/www/extconfig.js
+          cp LICENSE.txt capacitor/www/
+
+      - name: Sync Android project
+        working-directory: capacitor
+        run: npx --no-install cap sync android
+
+      - name: Assemble and verify APK
+        working-directory: capacitor/android
+        run: |
+          bash gradlew :app:assembleDebug --stacktrace
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          build_tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          "$build_tools/apksigner" verify --verbose "$apk"
+          "$build_tools/aapt" dump badging "$apk" | grep '^package:'
+          unzip -tq "$apk"
+          unzip -Z1 "$apk" > "$RUNNER_TEMP/apk-entries"
+          grep -Fx 'assets/public/dist/bundle.js' "$RUNNER_TEMP/apk-entries"
+          grep -E -m1 '^assets/public/node_modules/@tagspaces/extensions/[^/]+/index.html$' "$RUNNER_TEMP/apk-entries"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tagspaces-android-debug
+          path: capacitor/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          compression-level: 0
